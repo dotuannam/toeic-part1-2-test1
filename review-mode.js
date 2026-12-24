@@ -50,20 +50,25 @@
   function detectAppSchema() {
     if (Array.isArray(window.TEST_PASSAGES)) return "part7";
     if (Array.isArray(window.TEST_QUESTIONS)) return "part5_single";
-    if (Array.isArray(window.ALL_TESTS) && window.ALL_TESTS[0] && Array.isArray(window.ALL_TESTS[0].questions)) {
-      return "part5_multi";
+    if (Array.isArray(window.ALL_TESTS) && window.ALL_TESTS[0]) {
+      const t0 = window.ALL_TESTS[0];
+      if (Array.isArray(t0.passages)) return "part7_multi";
+      if (Array.isArray(t0.questions)) return "part5_multi";
+      if (Array.isArray(t0.parts) && t0.parts[0] && Array.isArray(t0.parts[0].groups)) return "part34_multi";
+      if (Array.isArray(t0.parts)) return "part12_multi";
     }
-    if (Array.isArray(window.ALL_TESTS) && window.ALL_TESTS[0] && Array.isArray(window.ALL_TESTS[0].parts)) {
-      return "part34_multi";
+    if (Array.isArray(window.TEST_PARTS) && window.TEST_PARTS[0]) {
+      if (Array.isArray(window.TEST_PARTS[0].groups)) return "part34_single";
+      return "part12_single";
     }
-    if (Array.isArray(window.TEST_PARTS)) return "part12_single";
     return "unknown";
   }
 
   const SCHEMA = detectAppSchema();
+  const IS_MULTI_TEST = SCHEMA.endsWith("_multi");
 
   function initDefaultTestId() {
-    if ((SCHEMA === "part5_multi" || SCHEMA === "part34_multi") && window.ALL_TESTS.length > 0) {
+    if (IS_MULTI_TEST && Array.isArray(window.ALL_TESTS) && window.ALL_TESTS.length > 0) {
       currentReviewTestId = window.ALL_TESTS[0].id;
     } else {
       currentReviewTestId = "default";
@@ -84,9 +89,15 @@
         const cleaned = {};
         Object.keys(raw).forEach((k) => {
           if (Array.isArray(raw[k])) {
-            cleaned[k] = raw[k]
-              .filter((seg) => seg && Number.isFinite(seg.s) && Number.isFinite(seg.e) && seg.e > seg.s && VALID_COLORS.has(seg.c))
-              .map((seg) => ({ s: seg.s, e: seg.e, c: seg.c }));
+            if (k.startsWith("__img__")) {
+              cleaned[k] = raw[k]
+                .filter((rc) => rc && Number.isFinite(rc.x) && Number.isFinite(rc.y) && Number.isFinite(rc.w) && Number.isFinite(rc.h) && rc.w > 2 && rc.h > 2 && VALID_COLORS.has(rc.c))
+                .map((rc) => ({ x: rc.x, y: rc.y, w: rc.w, h: rc.h, c: rc.c }));
+            } else {
+              cleaned[k] = raw[k]
+                .filter((seg) => seg && Number.isFinite(seg.s) && Number.isFinite(seg.e) && seg.e > seg.s && VALID_COLORS.has(seg.c))
+                .map((seg) => ({ s: seg.s, e: seg.e, c: seg.c }));
+            }
           }
         });
         highlightsMap = cleaned;
@@ -336,13 +347,45 @@
     }
   });
 
+  const COLOR_HEX = {
+    yellow: "#FFF04D",
+    green: "#7BF1A8",
+    blue: "#7CC6FE",
+    pink: "#FFA6C9",
+    orange: "#FFB35C"
+  };
+
+  function renderSvgHighlights(svg) {
+    const key = svg.dataset.imgHlKey;
+    if (!key) return;
+    const list = highlightsMap[key] || [];
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    list.forEach((rc, idx) => {
+      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      rect.setAttribute("x", String(rc.x));
+      rect.setAttribute("y", String(rc.y));
+      rect.setAttribute("width", String(rc.w));
+      rect.setAttribute("height", String(rc.h));
+      rect.setAttribute("rx", "6");
+      rect.setAttribute("fill", COLOR_HEX[rc.c] || "#FFF04D");
+      rect.setAttribute("class", "rev-img-hl-rect");
+      rect.dataset.rcIdx = String(idx);
+      svg.appendChild(rect);
+    });
+  }
+
+  function refreshAllReviewHighlights() {
+    reviewPane.querySelectorAll(".rev-hl-target[data-hl-id]").forEach((el) => renderHighlightedElement(el));
+    reviewPane.querySelectorAll(".rev-img-hl-svg[data-img-hl-key]").forEach((svg) => renderSvgHighlights(svg));
+  }
+
   function performUndo() {
     if (!undoStack.length) return;
     const prevJson = undoStack.pop();
     try {
       highlightsMap = JSON.parse(prevJson) || {};
       saveHighlightsForCurrentTest();
-      reviewPane.querySelectorAll(".rev-hl-target[data-hl-id]").forEach((el) => renderHighlightedElement(el));
+      refreshAllReviewHighlights();
     } catch {
       // Ignore
     }
@@ -355,7 +398,7 @@
     pushUndoSnapshot();
     highlightsMap = {};
     saveHighlightsForCurrentTest();
-    reviewPane.querySelectorAll(".rev-hl-target[data-hl-id]").forEach((el) => renderHighlightedElement(el));
+    refreshAllReviewHighlights();
   }
 
   function updateUndoButtonState() {
@@ -527,7 +570,7 @@
     const leftGroup = document.createElement("div");
     leftGroup.className = "rev-toolbar-group";
 
-    if (SCHEMA === "part5_multi" || SCHEMA === "part34_multi") {
+    if (IS_MULTI_TEST) {
       const lbl = document.createElement("span");
       lbl.className = "rev-toolbar-label";
       lbl.textContent = "Đề sửa bài:";
@@ -559,19 +602,39 @@
       leftGroup.appendChild(titleBadge);
     }
 
-    if (SCHEMA === "part34_multi" || SCHEMA === "part12_single") {
-      const filters =
-        SCHEMA === "part34_multi"
+    if (
+      SCHEMA === "part34_multi" ||
+      SCHEMA === "part34_single" ||
+      SCHEMA === "part12_single" ||
+      SCHEMA === "part12_multi" ||
+      (SCHEMA === "part7_multi" &&
+        Array.isArray(window.ALL_TESTS) &&
+        window.ALL_TESTS[0] &&
+        Array.isArray(window.ALL_TESTS[0].passages) &&
+        window.ALL_TESTS[0].passages.some((g) => g.section))
+    ) {
+      let filters;
+      if (SCHEMA === "part7_multi") {
+        filters = [
+          { id: "all", label: "Tất cả (54)" },
+          { id: "single", label: "Đoạn Đơn (147–175)" },
+          { id: "double", label: "Đoạn Đôi (176–185)" },
+          { id: "triple", label: "Đoạn Ba (186–200)" }
+        ];
+      } else {
+        const isP34 = SCHEMA === "part34_multi" || SCHEMA === "part34_single";
+        filters = isP34
           ? [
-              { id: "all", label: "Tất cả (69 câu)" },
+              { id: "all", label: "Tất cả" },
               { id: "part3", label: "Part 3 (32–70)" },
               { id: "part4", label: "Part 4 (71–100)" }
             ]
           : [
-              { id: "all", label: "Tất cả (31 câu)" },
+              { id: "all", label: "Tất cả" },
               { id: "part1", label: "Part 1 (1–6 • Hình)" },
               { id: "part2", label: "Part 2 (7–31 • A/B/C)" }
             ];
+      }
 
       filters.forEach((f) => {
         const btn = document.createElement("button");
@@ -710,11 +773,96 @@
   }
 
   // ---------- Per-Schema Content Renderers ----------
-  function renderPart7Content(root, qNums) {
-    const keyMap = window.ANSWER_KEY || {};
-    window.TEST_PASSAGES.forEach((group, gIdx) => {
+  function attachSvgHighlighter(svg) {
+    let dragging = false;
+    let startPt = null;
+    let previewRect = null;
+    const key = svg.dataset.imgHlKey;
+
+    function toSvgCoords(e) {
+      const r = svg.getBoundingClientRect();
+      const x = Math.max(0, Math.min(1000, ((e.clientX - r.left) / Math.max(1, r.width)) * 1000));
+      const y = Math.max(0, Math.min(1000, ((e.clientY - r.top) / Math.max(1, r.height)) * 1000));
+      return { x: Math.round(x), y: Math.round(y) };
+    }
+
+    svg.addEventListener("pointerdown", (e) => {
+      if (activeTool === "off") return;
+      if (activeTool === "erase") {
+        const hit = e.target.closest(".rev-img-hl-rect");
+        if (hit && hit.dataset.rcIdx != null) {
+          pushUndoSnapshot();
+          const idx = Number(hit.dataset.rcIdx);
+          const list = (highlightsMap[key] || []).slice();
+          list.splice(idx, 1);
+          if (list.length) highlightsMap[key] = list;
+          else delete highlightsMap[key];
+          saveHighlightsForCurrentTest();
+          renderSvgHighlights(svg);
+        }
+        return;
+      }
+      dragging = true;
+      startPt = toSvgCoords(e);
+      svg.setPointerCapture(e.pointerId);
+      previewRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      previewRect.setAttribute("x", String(startPt.x));
+      previewRect.setAttribute("y", String(startPt.y));
+      previewRect.setAttribute("width", "1");
+      previewRect.setAttribute("height", "1");
+      previewRect.setAttribute("rx", "6");
+      previewRect.setAttribute("fill", COLOR_HEX[activeTool] || "#FFF04D");
+      previewRect.setAttribute("class", "rev-img-hl-rect");
+      svg.appendChild(previewRect);
+    });
+
+    svg.addEventListener("pointermove", (e) => {
+      if (!dragging || !previewRect || !startPt) return;
+      const cur = toSvgCoords(e);
+      const rx = Math.min(startPt.x, cur.x);
+      const ry = Math.min(startPt.y, cur.y);
+      const rw = Math.max(4, Math.abs(cur.x - startPt.x));
+      const rh = Math.max(10, Math.abs(cur.y - startPt.y));
+      previewRect.setAttribute("x", String(rx));
+      previewRect.setAttribute("y", String(ry));
+      previewRect.setAttribute("width", String(rw));
+      previewRect.setAttribute("height", String(rh));
+    });
+
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      const cur = toSvgCoords(e);
+      if (previewRect) previewRect.remove();
+      previewRect = null;
+      const rx = Math.min(startPt.x, cur.x);
+      const ry = Math.min(startPt.y, cur.y);
+      const rw = Math.abs(cur.x - startPt.x);
+      const rh = Math.abs(cur.y - startPt.y);
+      if (rw >= 6 && rh >= 6 && VALID_COLORS.has(activeTool)) {
+        pushUndoSnapshot();
+        const list = (highlightsMap[key] || []).slice();
+        list.push({ x: rx, y: ry, w: rw, h: rh, c: activeTool });
+        highlightsMap[key] = list;
+        saveHighlightsForCurrentTest();
+        renderSvgHighlights(svg);
+      }
+      startPt = null;
+    }
+
+    svg.addEventListener("pointerup", endDrag);
+    svg.addEventListener("pointercancel", endDrag);
+    renderSvgHighlights(svg);
+  }
+
+  function renderPassagesGroups(root, qNums, passagesArr, keyMap) {
+    passagesArr.forEach((group, gIdx) => {
       const card = document.createElement("section");
       card.className = "rev-passage-card";
+      if (group.section) {
+        card.classList.add("rev-part-section");
+        card.dataset.partId = group.section;
+      }
 
       const header = document.createElement("div");
       header.className = "rev-passage-header";
@@ -730,14 +878,92 @@
       const grid = document.createElement("div");
       grid.className = "rev-passage-grid";
 
-      const bodyEl = createHighlightableEl("div", "rev-passage-body", `p7-body-${gIdx}`, group.passage || "");
-      grid.appendChild(bodyEl);
+      if (Array.isArray(group.documents) && group.documents.length > 0) {
+        const stack = document.createElement("div");
+        stack.className = "rev-doc-stack";
+        group.documents.forEach((doc, dIdx) => {
+          const docCard = document.createElement("div");
+          docCard.className = "rev-doc-card";
+          const top = document.createElement("div");
+          top.className = "rev-doc-top";
+          const badge = document.createElement("span");
+          badge.className = "rev-doc-badge";
+          badge.textContent =
+            group.documents.length > 1
+              ? `Tài liệu ${dIdx + 1}/${group.documents.length}${doc.docType ? " • " + doc.docType : ""}`
+              : doc.docType || "Tài liệu đọc";
+          top.appendChild(badge);
+
+          if (doc.kind === "image") {
+            const zBtn = document.createElement("button");
+            zBtn.type = "button";
+            zBtn.className = "rev-img-zoom-btn";
+            zBtn.textContent = "🔍 Phóng to";
+            zBtn.addEventListener("click", () => openLightbox(doc.image, doc.alt || doc.docType));
+            top.appendChild(zBtn);
+          }
+          docCard.appendChild(top);
+
+          if (doc.kind === "image") {
+            const wrap = document.createElement("div");
+            wrap.className = "rev-img-hl-wrap";
+            const img = document.createElement("img");
+            img.className = "rev-doc-img";
+            img.src = doc.image;
+            img.alt = doc.alt || doc.docType || "Reading document";
+            img.loading = "lazy";
+            if (doc.width && doc.height) {
+              img.width = doc.width;
+              img.height = doc.height;
+            }
+            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("class", "rev-img-hl-svg");
+            svg.setAttribute("viewBox", "0 0 1000 1000");
+            svg.setAttribute("preserveAspectRatio", "none");
+            svg.dataset.imgHlKey = `__img__${group.id || gIdx}-d${dIdx}`;
+            wrap.appendChild(img);
+            wrap.appendChild(svg);
+            attachSvgHighlighter(svg);
+            docCard.appendChild(wrap);
+          } else {
+            if (Array.isArray(doc.headers) && doc.headers.length > 0) {
+              const hdrBox = document.createElement("div");
+              hdrBox.className = "rev-doc-headers";
+              doc.headers.forEach((h, hIdx) => {
+                const row = document.createElement("div");
+                row.className = "rev-doc-hdr-row";
+                const lbl = document.createElement("span");
+                lbl.className = "rev-doc-hdr-label";
+                lbl.textContent = `${h.label}:`;
+                const val = createHighlightableEl(
+                  "span",
+                  "rev-doc-hdr-val",
+                  `p7-hdr-${gIdx}-${dIdx}-${hIdx}`,
+                  h.value || ""
+                );
+                row.appendChild(lbl);
+                row.appendChild(val);
+                hdrBox.appendChild(row);
+              });
+              docCard.appendChild(hdrBox);
+            }
+            docCard.appendChild(
+              createHighlightableEl("div", "rev-doc-text", `p7-doc-${gIdx}-${dIdx}`, doc.body || "")
+            );
+          }
+          stack.appendChild(docCard);
+        });
+        grid.appendChild(stack);
+      } else {
+        const bodyEl = createHighlightableEl("div", "rev-passage-body", `p7-body-${gIdx}`, group.passage || "");
+        grid.appendChild(bodyEl);
+      }
 
       const qCol = document.createElement("div");
       qCol.className = "rev-passage-questions";
       group.questions.forEach((q) => {
         qNums.push(q.number);
-        const correct = keyMap[q.number] || keyMap[String(q.number)] || "";
+        const correct = q.a || keyMap[q.number] || keyMap[String(q.number)] || "";
         qCol.appendChild(buildStandardQuestionCard(q.number, q.prompt, q.options, correct));
       });
       grid.appendChild(qCol);
@@ -745,6 +971,16 @@
       card.appendChild(grid);
       root.appendChild(card);
     });
+  }
+
+  function renderPart7Content(root, qNums) {
+    renderPassagesGroups(root, qNums, window.TEST_PASSAGES || [], window.ANSWER_KEY || {});
+  }
+
+  function renderPart7MultiContent(root, qNums) {
+    const test = window.ALL_TESTS.find((t) => t.id === currentReviewTestId) || window.ALL_TESTS[0];
+    if (!test) return;
+    renderPassagesGroups(root, qNums, test.passages || [], test.answerKey || window.ANSWER_KEY || {});
   }
 
   function buildMetaDirectionsCard() {
@@ -814,13 +1050,9 @@
     root.appendChild(stack);
   }
 
-  function renderPart34MultiContent(root, qNums) {
-    const test = window.ALL_TESTS.find((t) => t.id === currentReviewTestId) || window.ALL_TESTS[0];
-    if (!test) return;
-    const keyMap = test.answerKey || {};
+  function renderPart34PartsArray(root, qNums, partsArr, keyMap, headerPrefix) {
     const dimsMap = window.GRAPHIC_DIMS || {};
-
-    test.parts.forEach((part) => {
+    partsArr.forEach((part) => {
       const sec = document.createElement("section");
       sec.className = "rev-part-section";
       sec.dataset.partId = part.id;
@@ -832,7 +1064,7 @@
           "h3",
           "rev-directions-title",
           `p34-head-${part.id}`,
-          `${test.adminTitle || test.title} • ${part.title} (${part.badge || ""})`
+          `${headerPrefix ? headerPrefix + " • " : ""}${part.title} (${part.badge || ""})`
         )
       );
       if (part.directions) {
@@ -879,7 +1111,7 @@
         qWrap.className = "rev-group-questions";
         group.questions.forEach((q) => {
           qNums.push(q.number);
-          const correct = keyMap[String(q.number)] || keyMap[q.number] || "";
+          const correct = q.a || keyMap[String(q.number)] || keyMap[q.number] || "";
           qWrap.appendChild(buildStandardQuestionCard(q.number, q.prompt, q.options, correct));
         });
         gCard.appendChild(qWrap);
@@ -890,11 +1122,19 @@
     });
   }
 
-  function renderPart12SingleContent(root, qNums) {
-    const keyMap = window.ANSWER_KEY || {};
-    const dimsMap = window.PHOTO_DIMS || {};
+  function renderPart34MultiContent(root, qNums) {
+    const test = window.ALL_TESTS.find((t) => t.id === currentReviewTestId) || window.ALL_TESTS[0];
+    if (!test) return;
+    renderPart34PartsArray(root, qNums, test.parts || [], test.answerKey || {}, test.adminTitle || test.title);
+  }
 
-    window.TEST_PARTS.forEach((part) => {
+  function renderPart34SingleContent(root, qNums) {
+    renderPart34PartsArray(root, qNums, window.TEST_PARTS || [], window.ANSWER_KEY || {}, "");
+  }
+
+  function renderPart12PartsArray(root, qNums, partsArr, keyMap) {
+    const dimsMap = window.PHOTO_DIMS || {};
+    partsArr.forEach((part) => {
       const sec = document.createElement("section");
       sec.className = "rev-part-section";
       sec.dataset.partId = part.id;
@@ -1002,6 +1242,16 @@
     });
   }
 
+  function renderPart12SingleContent(root, qNums) {
+    renderPart12PartsArray(root, qNums, window.TEST_PARTS || [], window.ANSWER_KEY || {});
+  }
+
+  function renderPart12MultiContent(root, qNums) {
+    const test = window.ALL_TESTS.find((t) => t.id === currentReviewTestId) || window.ALL_TESTS[0];
+    if (!test) return;
+    renderPart12PartsArray(root, qNums, test.parts || [], test.answerKey || window.ANSWER_KEY || {});
+  }
+
   function buildCompactBubblesRow(qNum, letters, correctLetter) {
     const row = document.createElement("div");
     row.className = "rev-bubbles-row";
@@ -1046,10 +1296,13 @@
     const qNums = [];
 
     if (SCHEMA === "part7") renderPart7Content(contentRoot, qNums);
+    else if (SCHEMA === "part7_multi") renderPart7MultiContent(contentRoot, qNums);
     else if (SCHEMA === "part5_single") renderPart5SingleContent(contentRoot, qNums);
     else if (SCHEMA === "part5_multi") renderPart5MultiContent(contentRoot, qNums);
     else if (SCHEMA === "part34_multi") renderPart34MultiContent(contentRoot, qNums);
+    else if (SCHEMA === "part34_single") renderPart34SingleContent(contentRoot, qNums);
     else if (SCHEMA === "part12_single") renderPart12SingleContent(contentRoot, qNums);
+    else if (SCHEMA === "part12_multi") renderPart12MultiContent(contentRoot, qNums);
 
     const toolbar = buildStickyToolbar(qNums.length ? qNums : [1]);
     reviewPane.appendChild(toolbar);

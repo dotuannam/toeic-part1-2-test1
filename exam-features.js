@@ -579,6 +579,13 @@ function doPost(e) {
     return el;
   }
 
+  function getAudioLinkForId(id) {
+    const direct = audioLinksState[id];
+    if (direct) return direct;
+    if (id === "test1" && audioLinksState.default) return audioLinksState.default;
+    return "";
+  }
+
   function renderStudentAudioBanner() {
     if (!isListeningApp()) return;
     const bannerEl = ensureStudentAudioBannerEl();
@@ -586,7 +593,7 @@ function doPost(e) {
 
     const entry = getCurrentAudioTestEntry();
     const isMultiTest = Array.isArray(window.ALL_TESTS) && window.ALL_TESTS.length > 0;
-    const safeUrl = normalizeAudioUrl(audioLinksState[entry.id] || "");
+    const safeUrl = normalizeAudioUrl(getAudioLinkForId(entry.id));
 
     if (!safeUrl) {
       bannerEl.innerHTML = "";
@@ -737,7 +744,7 @@ function doPost(e) {
     const entries = getAudioTestEntries();
     const rowsHtml = entries
       .map((ent) => {
-        const val = audioLinksState[ent.id] || "";
+        const val = getAudioLinkForId(ent.id);
         return `
           <div class="admin-audio-row" data-audio-row="${escapeHtml(ent.id)}">
             <span class="admin-audio-label">${escapeHtml(ent.label)}</span>
@@ -782,6 +789,7 @@ function doPost(e) {
         const inp = audioWrap.querySelector(`.admin-audio-input[data-audio-input="${id}"]`);
         const ent = entries.find((e) => e.id === id);
         audioLinksState[id] = inp ? inp.value.trim() : "";
+        if (id === "test1") delete audioLinksState.default;
         saveAudioLinksToCloud(ent ? ent.label : id);
       });
     });
@@ -837,7 +845,10 @@ function doPost(e) {
       saveAllBtn.addEventListener("click", () => {
         audioWrap.querySelectorAll(".admin-audio-input").forEach((inp) => {
           const id = inp.dataset.audioInput;
-          if (id) audioLinksState[id] = inp.value.trim();
+          if (id) {
+            audioLinksState[id] = inp.value.trim();
+            if (id === "test1") delete audioLinksState.default;
+          }
         });
         saveAudioLinksToCloud("toàn bộ link file nghe");
       });
